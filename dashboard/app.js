@@ -156,9 +156,14 @@
     if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
     return s;
   }
+  // A provenance line at the top of the CSV: the model and the snapshot it scored,
+  // so a spreadsheet opened months later still says where the numbers came from.
+  function csvProvenance() {
+    return '# Token Radar ' + DATA.model_version + ', snapshot ' + DATA.as_of + ', ' + DATA.board_size + ' pre-token rows\n';
+  }
   function boardCsv(list) {
     var header = ['rank', 'protocol', 'category', 'chains', 'tvl_usd', 'change_7d_pct', 'age_days', 'implied_value_usd'];
-    var lines = [header.join(',')];
+    var lines = [csvProvenance().trim(), header.join(',')];
     list.forEach(function (r) {
       lines.push([
         csvField(r.rank),
@@ -205,6 +210,16 @@
   }
   function downloadJson() {
     downloadFile('token-radar-board.json', boardJson(sortedRows(rows())), 'application/json;charset=utf-8');
+  }
+  // Copy the link to this exact view: the filters, the tab and the selected row are
+  // all in the address bar's hash, so the link reopens the same board elsewhere.
+  function copyViewLink() {
+    var url = window.location.href;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).catch(function () { window.prompt('Copy this link:', url); });
+    } else {
+      window.prompt('Copy this link:', url);
+    }
   }
 
   function stepText(step) {
@@ -333,12 +348,13 @@
     // for a closer look, or the same rows as JSON for a script.
     var csvBtn = el('button', { class: 'button', type: 'button', text: 'Download CSV', onclick: downloadCsv });
     var jsonBtn = el('button', { class: 'button', type: 'button', text: 'Download JSON', onclick: downloadJson });
+    var linkBtn = el('button', { class: 'button', type: 'button', text: 'Copy view link', onclick: copyViewLink });
     return el('div', { class: 'controls' },
       el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), catSelect),
       el('div', { class: 'field' }, el('label', { for: 'chain', text: 'Chain' }), chainSelect),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
-      el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Export the rows shown' }), el('div', { class: 'tabs' }, csvBtn, jsonBtn)),
+      el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Export the rows shown' }), el('div', { class: 'tabs' }, csvBtn, jsonBtn, linkBtn)),
       el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' live-token protocols' })
     );
   }
