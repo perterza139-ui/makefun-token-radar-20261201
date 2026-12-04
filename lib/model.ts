@@ -353,35 +353,58 @@ function agePhrase(age: number | null): string {
 
 /**
  * The category's one action, in the words a farmer can follow. The category is the protocol's own
- * DefiLlama category; the action is chosen from it, never from the protocol's name.
+ * DefiLlama category; the action is chosen from it, never from the protocol's name. The table is
+ * checked in order: the first entry whose keyword appears in the category wins, so a protocol
+ * that is both a lender and a DEX takes the lender's action, exactly as the old if-chain did.
  */
-function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
-  const c = (p.category ?? '').toLowerCase();
-  const name = p.name;
-  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral') || c.includes('cdp manager')) return `Supply $${capital} of USDC to ${name} on ${chain} and keep the position open, so the loan stays counted.`;
-  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm') || c.includes('farm')) return `Provide $${capital} of liquidity to ${name}'s main pool on ${chain} and keep the position open through the next epoch.`;
-  if (c.includes('bridge') || c.includes('cross chain')) return `Bridge $${capital} of USDC to ${chain} through ${name}, then use the bridged funds in its app instead of bridging straight back.`;
-  if (c.includes('liquid staking') || c.includes('liquid restaking') || c.includes('restak') || c.includes('staking pool')) return `Stake $${capital} of the chain's staking asset through ${name} and keep the receipt token in the same wallet.`;
-  if (c.includes('perpetual') || c.includes('derivative') || c.includes('basis trading')) return `Deposit $${capital} of USDC as margin on ${name} and open one small hedged position, then close it in profit or at a small loss.`;
-  if (c.includes('prediction')) return `Fund $${capital} and place one market position on ${name}, on an outcome you have read the market for.`;
-  if (c.includes('curator') || c.includes('allocator') || c.includes('risk curator')) return `Deposit $${capital} into a ${name} vault on ${chain} and keep the shares until the vault's next rebalance.`;
-  if (c.includes('stable')) return `Mint or deposit $${capital} of the stable asset through ${name} on ${chain} and hold it in the same wallet.`;
-  if (c.includes('rwa')) return `Mint $${capital} of the protocol's yield-bearing asset on ${chain} and hold it for the full accrual period.`;
-  if (c.includes('insurance')) return `Buy $${capital} of cover from ${name} on ${chain} and keep the policy active for the whole term.`;
-  if (c.includes('otc')) return `Place one $${capital} order on ${name}'s OTC desk and settle it in full.`;
-  if (c.includes('chain')) return `Bridge $${capital} of USDC to the chain ${name} secures, then make one transaction in its main app.`;
-  return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open through the next snapshot.`;
+interface CategoryAction {
+  keys: string[];
+  text: (p: SnapshotProtocol, capital: number, chain: string) => string;
 }
 
-/** A second, smaller action in the same week, so the wallet shows repeat use, not one deposit. */
+const CATEGORY_ACTIONS: CategoryAction[] = [
+  { keys: ['lend', 'cdp', 'collateral', 'cdp manager'], text: (p, capital, chain) => `Supply $${capital} of USDC to ${p.name} on ${chain} and keep the position open, so the loan stays counted.` },
+  { keys: ['dex', 'yield', 'leveraged farm', 'farm'], text: (p, capital, chain) => `Provide $${capital} of liquidity to ${p.name}'s main pool on ${chain} and keep the position open through the next epoch.` },
+  { keys: ['bridge', 'cross chain'], text: (p, capital, chain) => `Bridge $${capital} of USDC to ${chain} through ${p.name}, then use the bridged funds in its app instead of bridging straight back.` },
+  { keys: ['liquid staking', 'liquid restaking', 'restak', 'staking pool'], text: (p, capital, chain) => `Stake $${capital} of the chain's staking asset through ${p.name} and keep the receipt token in the same wallet.` },
+  { keys: ['perpetual', 'derivative', 'basis trading'], text: (p, capital, chain) => `Deposit $${capital} of USDC as margin on ${p.name} and open one small hedged position, then close it in profit or at a small loss.` },
+  { keys: ['prediction'], text: (p, capital, chain) => `Fund $${capital} and place one market position on ${p.name}, on an outcome you have read the market for.` },
+  { keys: ['curator', 'allocator', 'risk curator'], text: (p, capital, chain) => `Deposit $${capital} into a ${p.name} vault on ${chain} and keep the shares until the vault's next rebalance.` },
+  { keys: ['stable'], text: (p, capital, chain) => `Mint or deposit $${capital} of the stable asset through ${p.name} on ${chain} and hold it in the same wallet.` },
+  { keys: ['rwa'], text: (p, capital, chain) => `Mint $${capital} of the protocol's yield-bearing asset on ${chain} and hold it for the full accrual period.` },
+  { keys: ['insurance'], text: (p, capital, chain) => `Buy $${capital} of cover from ${p.name} on ${chain} and keep the policy active for the whole term.` },
+  { keys: ['otc'], text: (p, capital, chain) => `Place one $${capital} order on ${p.name}'s OTC desk and settle it in full.` },
+  { keys: ['chain'], text: (p, capital, chain) => `Bridge $${capital} of USDC to the chain ${p.name} secures, then make one transaction in its main app.` },
+];
+
+function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
+  const c = (p.category ?? '').toLowerCase();
+  for (const a of CATEGORY_ACTIONS) {
+    if (a.keys.some((k) => c.includes(k))) return a.text(p, capital, chain);
+  }
+  return `Deposit $${capital} of USDC into ${p.name} on ${chain} and keep the position open through the next snapshot.`;
+}
+
+/** The weekly repeat action, by the same category table: the first keyword that matches wins. */
+interface WeeklyAction {
+  keys: string[];
+  text: string;
+}
+
+const WEEKLY_ACTIONS: WeeklyAction[] = [
+  { keys: ['lend', 'cdp'], text: 'a supply, a borrow, a repayment or a vote' },
+  { keys: ['dex', 'yield', 'farm'], text: 'a swap, a deposit, a claim or a vote' },
+  { keys: ['bridge'], text: 'a bridge, a swap or a vote' },
+  { keys: ['staking', 'restak'], text: 'a stake, an unstake, a claim or a vote' },
+  { keys: ['perpetual', 'derivative'], text: 'a trade, a deposit, a withdrawal or a vote' },
+  { keys: ['prediction'], text: 'a market position, a claim or a vote' },
+];
+
 function weeklyFor(p: SnapshotProtocol): string {
   const c = (p.category ?? '').toLowerCase();
-  if (c.includes('lend') || c.includes('cdp')) return 'a supply, a borrow, a repayment or a vote';
-  if (c.includes('dex') || c.includes('yield') || c.includes('farm')) return 'a swap, a deposit, a claim or a vote';
-  if (c.includes('bridge')) return 'a bridge, a swap or a vote';
-  if (c.includes('staking') || c.includes('restak')) return 'a stake, an unstake, a claim or a vote';
-  if (c.includes('perpetual') || c.includes('derivative')) return 'a trade, a deposit, a withdrawal or a vote';
-  if (c.includes('prediction')) return 'a market position, a claim or a vote';
+  for (const a of WEEKLY_ACTIONS) {
+    if (a.keys.some((k) => c.includes(k))) return a.text;
+  }
   return 'a deposit, a swap, a claim or a vote';
 }
 
