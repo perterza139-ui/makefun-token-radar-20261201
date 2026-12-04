@@ -99,31 +99,52 @@
     if (age < 365) return 45;
     return 30;
   }
+  // The category's one action, in the words a farmer can follow. The category is the
+  // protocol's own DefiLlama category; the action is chosen from it, never from the
+  // protocol's name. The table is checked in order: the first entry whose keyword appears
+  // in the category wins, so a protocol that is both a lender and a DEX takes the
+  // lender's action. This must stay identical to lib/model.ts's CATEGORY_ACTIONS.
+  var CATEGORY_ACTIONS = [
+    { keys: ['lend', 'cdp', 'collateral', 'cdp manager'], text: function (p, capital, chain) { return 'Supply $' + capital + ' of USDC to ' + p.name + ' on ' + chain + ' and keep the position open, so the loan stays counted.'; } },
+    { keys: ['dex', 'yield', 'leveraged farm', 'farm'], text: function (p, capital, chain) { return 'Provide $' + capital + ' of liquidity to ' + p.name + "'s main pool on " + chain + ' and keep the position open through the next epoch.'; } },
+    { keys: ['bridge', 'cross chain'], text: function (p, capital, chain) { return 'Bridge $' + capital + ' of USDC to ' + chain + ' through ' + p.name + ', then use the bridged funds in its app instead of bridging straight back.'; } },
+    { keys: ['liquid staking', 'liquid restaking', 'restak', 'staking pool'], text: function (p, capital, chain) { return "Stake $" + capital + " of the chain's staking asset through " + p.name + ' and keep the receipt token in the same wallet.'; } },
+    { keys: ['perpetual', 'derivative', 'basis trading'], text: function (p, capital, chain) { return 'Deposit $' + capital + ' of USDC as margin on ' + p.name + ' and open one small hedged position, then close it in profit or at a small loss.'; } },
+    { keys: ['prediction'], text: function (p, capital, chain) { return 'Fund $' + capital + ' and place one market position on ' + p.name + ', on an outcome you have read the market for.'; } },
+    { keys: ['curator', 'allocator', 'risk curator'], text: function (p, capital, chain) { return 'Deposit $' + capital + ' into a ' + p.name + ' vault on ' + chain + " and keep the shares until the vault's next rebalance."; } },
+    { keys: ['stable'], text: function (p, capital, chain) { return 'Mint or deposit $' + capital + ' of the stable asset through ' + p.name + ' on ' + chain + ' and hold it in the same wallet.'; } },
+    { keys: ['rwa'], text: function (p, capital, chain) { return "Mint $" + capital + " of the protocol's yield-bearing asset on " + chain + ' and hold it for the full accrual period.'; } },
+    { keys: ['insurance'], text: function (p, capital, chain) { return 'Buy $' + capital + ' of cover from ' + p.name + ' on ' + chain + ' and keep the policy active for the whole term.'; } },
+    { keys: ['otc'], text: function (p, capital, chain) { return 'Place one $' + capital + " order on " + p.name + "'s OTC desk and settle it in full."; } },
+    { keys: ['chain'], text: function (p, capital, chain) { return 'Bridge $' + capital + ' of USDC to the chain ' + p.name + ' secures, then make one transaction in its main app.'; } }
+  ];
   function actionFor(p, capital, chain) {
     var c = (p.category || '').toLowerCase();
-    var name = p.name;
-    if (c.indexOf('lend') >= 0 || c.indexOf('cdp') >= 0 || c.indexOf('collateral') >= 0 || c.indexOf('cdp manager') >= 0) return 'Supply $' + capital + ' of USDC to ' + name + ' on ' + chain + ' and keep the position open, so the loan stays counted.';
-    if (c.indexOf('dex') >= 0 || c.indexOf('yield') >= 0 || c.indexOf('leveraged farm') >= 0 || c.indexOf('farm') >= 0) return 'Provide $' + capital + ' of liquidity to ' + name + "'s main pool on " + chain + ' and keep the position open through the next epoch.';
-    if (c.indexOf('bridge') >= 0 || c.indexOf('cross chain') >= 0) return 'Bridge $' + capital + ' of USDC to ' + chain + ' through ' + name + ', then use the bridged funds in its app instead of bridging straight back.';
-    if (c.indexOf('liquid staking') >= 0 || c.indexOf('liquid restaking') >= 0 || c.indexOf('restak') >= 0 || c.indexOf('staking pool') >= 0) return "Stake $" + capital + " of the chain's staking asset through " + name + ' and keep the receipt token in the same wallet.';
-    if (c.indexOf('perpetual') >= 0 || c.indexOf('derivative') >= 0 || c.indexOf('basis trading') >= 0) return 'Deposit $' + capital + ' of USDC as margin on ' + name + ' and open one small hedged position, then close it in profit or at a small loss.';
-    if (c.indexOf('prediction') >= 0) return 'Fund $' + capital + ' and place one market position on ' + name + ', on an outcome you have read the market for.';
-    if (c.indexOf('curator') >= 0 || c.indexOf('allocator') >= 0 || c.indexOf('risk curator') >= 0) return 'Deposit $' + capital + ' into a ' + name + ' vault on ' + chain + " and keep the shares until the vault's next rebalance.";
-    if (c.indexOf('stable') >= 0) return 'Mint or deposit $' + capital + ' of the stable asset through ' + name + ' on ' + chain + ' and hold it in the same wallet.';
-    if (c.indexOf('rwa') >= 0) return "Mint $" + capital + " of the protocol's yield-bearing asset on " + chain + ' and hold it for the full accrual period.';
-    if (c.indexOf('insurance') >= 0) return 'Buy $' + capital + ' of cover from ' + name + ' on ' + chain + ' and keep the policy active for the whole term.';
-    if (c.indexOf('otc') >= 0) return 'Place one $' + capital + " order on " + name + "'s OTC desk and settle it in full.";
-    if (c.indexOf('chain') >= 0) return 'Bridge $' + capital + ' of USDC to the chain ' + name + ' secures, then make one transaction in its main app.';
-    return 'Deposit $' + capital + ' of USDC into ' + name + ' on ' + chain + ' and keep the position open through the next snapshot.';
+    for (var i = 0; i < CATEGORY_ACTIONS.length; i++) {
+      var a = CATEGORY_ACTIONS[i];
+      for (var j = 0; j < a.keys.length; j++) {
+        if (c.indexOf(a.keys[j]) >= 0) return a.text(p, capital, chain);
+      }
+    }
+    return 'Deposit $' + capital + ' of USDC into ' + p.name + ' on ' + chain + ' and keep the position open through the next snapshot.';
   }
+  // The weekly repeat action, by the same category table: the first keyword that matches wins.
+  var WEEKLY_ACTIONS = [
+    { keys: ['lend', 'cdp'], text: 'a supply, a borrow, a repayment or a vote' },
+    { keys: ['dex', 'yield', 'farm'], text: 'a swap, a deposit, a claim or a vote' },
+    { keys: ['bridge'], text: 'a bridge, a swap or a vote' },
+    { keys: ['staking', 'restak'], text: 'a stake, an unstake, a claim or a vote' },
+    { keys: ['perpetual', 'derivative'], text: 'a trade, a deposit, a withdrawal or a vote' },
+    { keys: ['prediction'], text: 'a market position, a claim or a vote' }
+  ];
   function weeklyFor(p) {
     var c = (p.category || '').toLowerCase();
-    if (c.indexOf('lend') >= 0 || c.indexOf('cdp') >= 0) return 'a supply, a borrow, a repayment or a vote';
-    if (c.indexOf('dex') >= 0 || c.indexOf('yield') >= 0 || c.indexOf('farm') >= 0) return 'a swap, a deposit, a claim or a vote';
-    if (c.indexOf('bridge') >= 0) return 'a bridge, a swap or a vote';
-    if (c.indexOf('staking') >= 0 || c.indexOf('restak') >= 0) return 'a stake, an unstake, a claim or a vote';
-    if (c.indexOf('perpetual') >= 0 || c.indexOf('derivative') >= 0) return 'a trade, a deposit, a withdrawal or a vote';
-    if (c.indexOf('prediction') >= 0) return 'a market position, a claim or a vote';
+    for (var i = 0; i < WEEKLY_ACTIONS.length; i++) {
+      var a = WEEKLY_ACTIONS[i];
+      for (var j = 0; j < a.keys.length; j++) {
+        if (c.indexOf(a.keys[j]) >= 0) return a.text;
+      }
+    }
     return 'a deposit, a swap, a claim or a vote';
   }
   function stepText(step) {
