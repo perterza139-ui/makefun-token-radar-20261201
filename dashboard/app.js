@@ -147,11 +147,76 @@
     }
     return 'a deposit, a swap, a claim or a vote';
   }
+  // Export: the board as a spreadsheet, or as the same JSON the page renders.
+  // The export uses the rows the current filters show, in the current sort order, so
+  // what you download is what you see. A field with a comma, a quote or a newline is
+  // wrapped in quotes and its quotes doubled, the way a spreadsheet expects.
+  function csvField(value) {
+    var s = value === null || value === undefined ? '' : String(value);
+    if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+  function boardCsv(list) {
+    var header = ['rank', 'protocol', 'category', 'chains', 'tvl_usd', 'change_7d_pct', 'age_days', 'implied_value_usd'];
+    var lines = [header.join(',')];
+    list.forEach(function (r) {
+      lines.push([
+        csvField(r.rank),
+        csvField(r.name),
+        csvField(r.category || ''),
+        csvField((r.chains || []).join('; ')),
+        csvField(r.tvl_usd),
+        csvField(r.change_7d === null ? '' : r.change_7d),
+        csvField(r.age_days === null ? '' : r.age_days),
+        csvField(r.implied_value_usd)
+      ].join(','));
+    });
+    return lines.join('\n') + '\n';
+  }
+  function boardJson(list) {
+    return JSON.stringify(list.map(function (r) {
+      return {
+        rank: r.rank,
+        slug: r.slug,
+        name: r.name,
+        category: r.category,
+        chains: r.chains,
+        tvl_usd: r.tvl_usd,
+        change_7d: r.change_7d,
+        age_days: r.age_days,
+        implied_value_usd: r.implied_value_usd
+      };
+    }), null, 2) + '\n';
+  }
+  // A download from a string: a Blob, a temporary link, a click, and the link is revoked.
+  function downloadFile(filename, text, type) {
+    var blob = new Blob([text], { type: type });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+  function downloadCsv() {
+    downloadFile('token-radar-board.csv', boardCsv(sortedRows(rows())), 'text/csv;charset=utf-8');
+  }
+  function downloadJson() {
+    downloadFile('token-radar-board.json', boardJson(sortedRows(rows())), 'application/json;charset=utf-8');
+  }
+
   function stepText(step) {
     var s = step.text + ' Cost: ' + step.cost + '. Time: ' + step.time + '.';
     if (s.length > 600) s = s.slice(0, 596) + '...';
     if (s.length < 20) s = s + " Hold the position and check the protocol's own page.";
     return s;
+  }
+  // One farm step, built from its three parts. The plan is seven of these, each an
+  // action with a cost and a time, derived from the protocol's own record.
+  function mkStep(text, cost, time) {
+    return { text: text, cost: cost, time: time };
   }
   function farmSteps(p) {
     var chain = chainOf(p);
@@ -160,13 +225,13 @@
     var why = 'This protocol holds ' + fmtMoney(p.tvl_usd) + ' of TVL and has run ' + agePhrase(p.age_days) + ' with no token on record, so a launch would price off that locked value rather than a promise.';
     var chainsNote = (p.chains && p.chains.length > 1) ? ' It runs on ' + p.chains.length + ' chains, so use ' + chain + ', its first listed chain, for the whole plan.' : '';
     return [
-      { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
-      { text: actionFor(p, capital, chain), cost: '$' + capital + ' of capital and about $' + (capital >= 150 ? 8 : 4) + ' of gas', time: '15 minutes to set up' },
-      { text: why + chainsNote, cost: 'the $' + capital + ' from step 2 stays in the position', time: '5 minutes to check' },
-      { text: 'Make one qualifying action each week, such as ' + weeklyFor(p) + '.', cost: 'about $2 of gas a week', time: '10 minutes a week' },
-      { text: 'Hold the position for at least ' + hold + ' days so the activity is counted in more than one snapshot.', cost: 'the $' + capital + ' stays in the position', time: hold + ' days' },
-      { text: "Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.", cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
-      { text: 'Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.', cost: 'nothing but the log', time: '5 minutes' }
+      mkStep('Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', 'under $3 of gas for the first transaction', '5 minutes'),
+      mkStep(actionFor(p, capital, chain), '$' + capital + ' of capital and about $' + (capital >= 150 ? 8 : 4) + ' of gas', '15 minutes to set up'),
+      mkStep(why + chainsNote, 'the $' + capital + ' from step 2 stays in the position', '5 minutes to check'),
+      mkStep('Make one qualifying action each week, such as ' + weeklyFor(p) + '.', 'about $2 of gas a week', '10 minutes a week'),
+      mkStep('Hold the position for at least ' + hold + ' days so the activity is counted in more than one snapshot.', 'the $' + capital + ' stays in the position', hold + ' days'),
+      mkStep("Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.", 'no fee to check, and never pay to claim', '10 minutes'),
+      mkStep('Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.', 'nothing but the log', '5 minutes')
     ].map(stepText);
   }
 
@@ -264,11 +329,16 @@
     chainSelect.addEventListener('change', function () { state.chain = chainSelect.value; writeHash(); render(); });
     var pre = el('button', { type: 'button', 'aria-pressed': state.tab === 'pre-token' ? 'true' : 'false', text: 'Pre-token', onclick: function () { state.tab = 'pre-token'; render(); } });
     var live = el('button', { type: 'button', 'aria-pressed': state.tab === 'live' ? 'true' : 'false', text: 'Live token', onclick: function () { state.tab = 'live'; render(); } });
+    // Export the rows the filters show, in the order they are sorted: a spreadsheet
+    // for a closer look, or the same rows as JSON for a script.
+    var csvBtn = el('button', { class: 'button', type: 'button', text: 'Download CSV', onclick: downloadCsv });
+    var jsonBtn = el('button', { class: 'button', type: 'button', text: 'Download JSON', onclick: downloadJson });
     return el('div', { class: 'controls' },
       el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), catSelect),
       el('div', { class: 'field' }, el('label', { for: 'chain', text: 'Chain' }), chainSelect),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
+      el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Export the rows shown' }), el('div', { class: 'tabs' }, csvBtn, jsonBtn)),
       el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' live-token protocols' })
     );
   }
@@ -374,7 +444,7 @@
         el('b', { text: String(m.maturity_range) }),
         el('span', { text: ') x (1 + ' + m.breadth_step + ' x min(chains - 1, ' + m.breadth_cap + ')) )' })
       ),
-      el('p', { class: 'sub', text: 'TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. Growth is weighted 0.8 because the snapshot\'s median seven-day change is negative, so a protocol still growing is a real signal, and the 200% cap keeps the one +4448% outlier from deciding the board. Maturity runs 0.5 to 1.3: a protocol that has held value for four years with no token earns a premium, a month-old one is discounted. Breadth adds 5% per extra chain, capped at four, because a protocol live on five chains has more surface for a token to land on. The early radar is every rankable pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown.' })
+      el('p', { class: 'sub', text: 'TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. Growth is weighted 0.8 because the snapshot\'s median seven-day change is negative, so a protocol still growing is a real signal, and the 200% cap keeps the one +4448% outlier from deciding the board. Maturity runs 0.5 to 1.3: a protocol that has held value for four years with no token earns a premium, a month-old one is discounted. Breadth adds 5% per extra chain, capped at four, because a protocol live on five chains has more surface for a token to land on. The early radar is every rankable pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown. The rows the filters show can be downloaded as a spreadsheet or as JSON, in the order they are sorted.' })
     );
   }
 
