@@ -188,16 +188,26 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
+/** The maturity multiplier for an age in days: 0.5 for a fresh listing, up to 1.3 at four years. */
+export function maturityMultiplier(age: number | null, model: ModelConstants): number {
+  const days = age ?? model.unknown_age_days;
+  return model.maturity_floor + (Math.min(Math.max(days, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
+}
+
+/** The chain-breadth multiplier: +5% per extra chain, capped at the model's breadth cap. */
+export function breadthMultiplier(chains: number, model: ModelConstants): number {
+  const extraChains = Math.min(Math.max(chains - 1, 0), model.breadth_cap);
+  return 1 + model.breadth_step * extraChains;
+}
+
 /** The four multipliers and the implied value one protocol gets under `model`. */
 export function impliedValue(protocol: SnapshotProtocol, asOf: string, model: ModelConstants): { implied: number; growthPct: number; growthMult: number; maturityMult: number; breadthMult: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
   const growthMult = 1 + (growthPct / 100) * model.growth_weight;
-  const ageForModel = age ?? model.unknown_age_days;
-  const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
-  const extraChains = Math.min(Math.max(protocol.chains.length - 1, 0), model.breadth_cap);
-  const breadthMult = 1 + model.breadth_step * extraChains;
+  const maturityMult = maturityMultiplier(age, model);
+  const breadthMult = breadthMultiplier(protocol.chains.length, model);
   const base = protocol.tvl_usd * model.base_multiple;
   const implied = Math.max(1, Math.round(base * growthMult * maturityMult * breadthMult));
   return { implied, growthPct, growthMult, maturityMult, breadthMult, age };
@@ -221,8 +231,13 @@ function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
   return new Map(protocols.map((p) => [p.slug, p]));
 }
 
-/** The protocols the board ranks, strongest first, with ranks 1..n. */
-export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
+/**
+ * The protocols the board ranks: every watchlist slug the snapshot carries, plus every
+ * rankable pre-token protocol below the watchlist floor, by TVL. There are 186 of them in
+ * this snapshot, and the board carries all 186, not a sample: the board is the whole
+ * rankable universe below the floor. A chosen protocol stays chosen.
+ */
+export function selectBoardProtocols(snapshot: Snapshot): SnapshotProtocol[] {
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
   // The watchlist is the floor: every slug, even one the snapshot no longer carries (it cannot, but the
@@ -231,19 +246,37 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     const p = index.get(slug);
     if (p !== undefined) chosen.set(slug, p);
   }
-  // The early radar: every rankable pre-token protocol below the watchlist floor, by TVL. There are
-  // 186 of them in this snapshot, and the board carries all 186, not a sample: the board is the whole
-  // rankable universe below the floor. A chosen protocol stays chosen.
   const early = snapshot.protocols
     .filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd)
     .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
   for (const p of early) chosen.set(p.slug, p);
+  return [...chosen.values()];
+}
 
-  const scored = [...chosen.values()].map((p) => {
-    const { implied, growthPct, growthMult, maturityMult, breadthMult, age } = impliedValue(p, snapshot.as_of, model);
+/** One protocol scored: its implied value and the multipliers behind it. */
+export interface ScoredProtocol {
+  p: SnapshotProtocol;
+  implied: number;
+  growthPct: number;
+  growthMult: number;
+  maturityMult: number;
+  breadthMult: number;
+  age: number | null;
+}
+
+/** Score each chosen protocol and order them, strongest first, ties by TVL then slug. */
+export function scoreProtocols(protocols: SnapshotProtocol[], asOf: string, model: ModelConstants): ScoredProtocol[] {
+  const scored = protocols.map((p) => {
+    const { implied, growthPct, growthMult, maturityMult, breadthMult, age } = impliedValue(p, asOf, model);
     return { p, implied, growthPct, growthMult, maturityMult, breadthMult, age };
   });
   scored.sort((a, b) => b.implied - a.implied || b.p.tvl_usd - a.p.tvl_usd || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
+  return scored;
+}
+
+/** The protocols the board ranks, strongest first, with ranks 1..n. */
+export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
+  const scored = scoreProtocols(selectBoardProtocols(snapshot), snapshot.as_of, model);
   return scored.map((s, i) => ({
     rank: i + 1,
     slug: s.p.slug,
